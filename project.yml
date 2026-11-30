@@ -2,7 +2,7 @@ name: PersonalChatShell
 options:
   bundleIdPrefix: com.local.personalchatshell
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "16.0" 
 targets:
   PersonalChatShell:
     type: application

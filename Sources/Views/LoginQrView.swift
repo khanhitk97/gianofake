@@ -5,18 +5,19 @@ struct LoginQrView: View {
     @EnvironmentObject private var store: LocalSessionStore
     @StateObject private var cloner = SessionClonerStore()
     @StateObject private var qrBridge = ZaloWebQrBridge()
+    @State private var showDirectWebSheet = false
 
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.ignoresSafeArea()
 
-            // WebView chạy ngầm tải luồng QR của chat.zalo.me
-            HiddenZaloWebView(bridge: qrBridge)
-                .frame(width: 1, height: 1)
-                .opacity(0.01)
+            // WebView kích thước thật để iOS/LiveContainer không hoãn chạy JS & render
+            LiveZaloQrWebView(bridge: qrBridge)
+                .frame(width: 240, height: 240)
+                .opacity(0.02)
+                .allowsHitTesting(false)
 
             VStack(spacing: 0) {
-                // Header xanh giống giao diện mẫu
                 VStack(spacing: 10) {
                     Text("PersonalChat")
                         .font(.system(size: 32, weight: .bold))
@@ -42,7 +43,6 @@ struct LoginQrView: View {
                     )
                 )
 
-                // Thẻ đen bo góc chứa mã QR
                 VStack(spacing: 16) {
                     Text("Đăng nhập bằng mã QR")
                         .font(.title3.bold())
@@ -54,7 +54,6 @@ struct LoginQrView: View {
                         .foregroundColor(.gray)
                         .multilineTextAlignment(.center)
 
-                    // Khung QR nền trắng
                     ZStack {
                         RoundedRectangle(cornerRadius: 18)
                             .fill(Color.white)
@@ -87,11 +86,19 @@ struct LoginQrView: View {
                             .foregroundColor(.gray)
                     }
 
-                    Button("Tạo lại mã QR") {
-                        qrBridge.reloadQr()
+                    HStack(spacing: 20) {
+                        Button("Tạo lại mã QR") {
+                            qrBridge.reloadQr()
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(Color(red: 0.2, green: 0.6, blue: 1.0))
+
+                        Button("Xem trang QR trực tiếp") {
+                            showDirectWebSheet = true
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundColor(.white)
                     }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundColor(Color(red: 0.2, green: 0.6, blue: 1.0))
                     .padding(.top, 4)
 
                     if let captured = qrBridge.capturedSession {
@@ -107,6 +114,20 @@ struct LoginQrView: View {
                 .background(Color.black)
                 .cornerRadius(24)
                 .offset(y: -16)
+            }
+        }
+        .sheet(isPresented: $showDirectWebSheet) {
+            NavigationStack {
+                LiveZaloQrWebView(bridge: qrBridge)
+                    .navigationTitle("QR chat.zalo.me")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Đóng") {
+                                showDirectWebSheet = false
+                            }
+                        }
+                    }
             }
         }
         .onChange(of: qrBridge.capturedSession?.zpwSek) { _ in
@@ -137,7 +158,9 @@ final class ZaloWebQrBridge: NSObject, ObservableObject, WKNavigationDelegate {
 
     func attach(webView: WKWebView) {
         self.webView = webView
-        reloadQr()
+        if qrImage == nil {
+            reloadQr()
+        }
     }
 
     func reloadQr() {
@@ -148,6 +171,19 @@ final class ZaloWebQrBridge: NSObject, ObservableObject, WKNavigationDelegate {
         req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         webView?.load(req)
         startPolling()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        statusText = "Đã tải trang, đang tìm mã QR..."
+        inspectDomAndCookies()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        statusText = "Lỗi tải trang: \(error.localizedDescription)"
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        statusText = "Lỗi kết nối: \(error.localizedDescription)"
     }
 
     private func startPolling() {
@@ -162,14 +198,17 @@ final class ZaloWebQrBridge: NSObject, ObservableObject, WKNavigationDelegate {
     private func inspectDomAndCookies() {
         guard let webView else { return }
 
-        // 1. Trích xuất ảnh QR base64 từ DOM của chat.zalo.me
         let js = """
         (function() {
             const imgs = Array.from(document.querySelectorAll('img'));
-            const qr = imgs.find(i => i.src && i.src.startsWith('data:image/png;base64,') && i.width >= 150);
-            if (qr) return qr.src;
-            const canvas = document.querySelector('canvas');
-            if (canvas && canvas.width >= 150) return canvas.toDataURL('image/png');
+            const imgMatch = imgs.find(i => i.src && i.src.includes('base64,') && (i.naturalWidth >= 80 || i.width >= 80));
+            if (imgMatch) return imgMatch.src;
+
+            const canvases = Array.from(document.querySelectorAll('canvas'));
+            const canvasMatch = canvases.find(c => c.width >= 80 && c.height >= 80);
+            if (canvasMatch) {
+                try { return canvasMatch.toDataURL('image/png'); } catch (e) { return null; }
+            }
             return null;
         })();
         """
@@ -184,7 +223,6 @@ final class ZaloWebQrBridge: NSObject, ObservableObject, WKNavigationDelegate {
             }
         }
 
-        // 2. Kiểm tra cookie zpw_sek ngay khi quét & xác nhận thành công
         webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
             guard let self else { return }
             let zaloCookies = cookies.filter { $0.domain.contains("zalo") }
@@ -210,12 +248,11 @@ final class ZaloWebQrBridge: NSObject, ObservableObject, WKNavigationDelegate {
     }
 }
 
-struct HiddenZaloWebView: UIViewRepresentable {
+struct LiveZaloQrWebView: UIViewRepresentable {
     @ObservedObject var bridge: ZaloWebQrBridge
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
-        // Dùng nonPersistent để không lưu cache/lịch sử web thừa trên máy
         config.websiteDataStore = .nonPersistent()
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"

@@ -1,6 +1,6 @@
 import SwiftUI
 import WebKit
-
+ 
 struct LoginQrView: View {
     @EnvironmentObject private var store: LocalSessionStore
     @StateObject private var cloner = SessionClonerStore()

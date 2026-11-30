@@ -9,11 +9,18 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+    info:
+      path: GeneratedInfo.plist
+      properties:
+        CFBundleDisplayName: PersonalChatShell
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     settings:
       base:
+        GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.local.personalchatshell.app
-        INFOPLIST_KEY_CFBundleDisplayName: PersonalChatShell
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1"
